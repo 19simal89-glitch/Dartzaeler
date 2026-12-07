@@ -58,6 +58,8 @@ button{font:inherit;color:inherit;cursor:pointer}
   padding:13px 8px;font-weight:600;font-size:15.5px}
 .seg button.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .seg.wide button{min-width:46%}
+.seg.seg4{flex-wrap:nowrap;gap:6px}
+.seg.seg4 button{min-width:0;padding:13px 2px;font-size:15px}
 .tog{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--p1);
   border-radius:12px;padding:13px 14px;margin-top:8px;border:0;width:100%;text-align:left}
 .tog small{display:block;color:var(--mu);font-size:12.5px;margin-top:2px}

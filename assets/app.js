@@ -408,11 +408,12 @@ function addEntry(s, e) {
 function periodStart(per) {
   const d = new Date(); d.setHours(0, 0, 0, 0);
   if (per === 'week') d.setDate(d.getDate() - (d.getDay() + 6) % 7);   // Montag
+  else if (per === 'year') d.setMonth(0, 1);                           // 1. Januar
   else d.setDate(1);                                                   // Monatserster
   return d;
 }
 function statsFor(p, per) {
-  if (per !== 'week' && per !== 'month') return p.stats;
+  if (per === 'all') return p.stats;
   const from = periodStart(per).getTime(), s = newStats();
   (p.log || []).filter(e => e.t >= from).forEach(e => addEntry(s, e));
   return s;
@@ -445,7 +446,7 @@ function topBar(title, extra = '') {
 // Versionsnummer kommt aus dem AndroidManifest (versionName), damit sie nur dort gepflegt wird
 function appVersion() {
   try { if (window.AndroidStore && AndroidStore.version) return AndroidStore.version(); } catch (e) {}
-  return '1.5';
+  return '1.6';
 }
 function vHome() {
   let h = `<div class="screen"><div class="scroll home"><div class="hero">${LOGO}<h1>Dartzähler</h1><p>301 · 501 · 701 · Round the Clock · Cricket</p></div>`;
@@ -533,10 +534,10 @@ function vPlayer() {
   const dqTile = `<div class="st wide"><small>Checkoutquote (Double/Master Out)</small><b>${dq === null ? '–' : dq + ' %'}</b>
     <div class="qbar"><i style="width:${dq || 0}%"></i></div><small>${s.dA ? `${plural(s.dH, "Finish", "Finishes")} bei ${plural(s.dA, 'Dart', 'Darts')} auf ein mögliches Finish` : 'Noch keine Darts auf ein mögliches Finish'}</small></div>`;
   return `<div class="screen">${topBar(esc(p.name))}<div class="scroll">
-    <div class="seg">${segP('week', 'Woche')}${segP('month', 'Monat')}${segP('all', 'Gesamt')}</div>
+    <div class="seg seg4">${segP('week', 'Woche')}${segP('month', 'Monat')}${segP('year', 'Jahr')}${segP('all', 'Gesamt')}</div>
     <div class="since">${since}</div>
     <div class="sec">Legs</div><div class="stats">${tile('Gespielte Legs', s.legsPlayed)}${tile('Gewonnene Legs', s.legs)}${quoteTile}</div>
-    <div class="sec">301 / 501 / 701</div>${weekChart(p)}<div class="stats">${tile('3-Dart-Ø', fmt1(s.xPts, s.xDarts, 3))}${tile('Höchste Aufnahme', s.hi || '–')}
+    <div class="sec">301 / 501 / 701</div>${avgChart(p, per)}<div class="stats">${tile('3-Dart-Ø', fmt1(s.xPts, s.xDarts, 3))}${tile('Höchste Aufnahme', s.hi || '–')}
       ${tile('Höchstes Finish', s.co || '–')}${tile('180er', s.n180)}${tile('X01-Legs', s.xLegs)}
       ${tile('Bestes 301-Leg', s.best['301'] ? s.best['301'] + ' Darts' : '–')}${tile('Bestes 501-Leg', s.best['501'] ? s.best['501'] + ' Darts' : '–')}
       ${tile('Bestes 701-Leg', s.best['701'] ? s.best['701'] + ' Darts' : '–')}${dqTile}</div>
@@ -552,61 +553,108 @@ function legLine(s, short) {
   const q = s.legsPlayed && !short ? ' (' + Math.round(s.legs / s.legsPlayed * 100) + ' %)' : '';
   return `${plural(s.legsPlayed, 'Leg', 'Legs')} · ${s.legs} gewonnen${q}`;
 }
-// ---------- Wochen-Average (X01) als Kurve ----------
-function weekStart(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d; }
+// ---------- 3-Dart-Ø (X01) als Kurve: Woche = 12 Tage, Monat = 12 Wochen, Jahr = 12 Monate, Gesamt = seit Beginn ----------
 function isoWeek(d) {
   const x = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   x.setUTCDate(x.getUTCDate() + 4 - (x.getUTCDay() || 7));
   return Math.ceil(((x - Date.UTC(x.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
 }
-const WEEKS = 12;
-function weeklyAverages(p) {
-  const cur = weekStart(Date.now());
-  const weeks = [];
-  for (let k = WEEKS - 1; k >= 0; k--) { const d = new Date(cur); d.setDate(d.getDate() - 7 * k); weeks.push({ start: d, pts: 0, darts: 0, legs: 0 }); }
-  (p.log || []).filter(e => isX01(e.mode)).forEach(e => {
-    const ws = weekStart(e.t).getTime(), w = weeks.find(x => x.start.getTime() === ws);
-    if (w) { w.pts += e.pts; w.darts += e.darts; w.legs += e.legsPlayed || 1; }
-  });
-  weeks.forEach(w => { w.avg = w.darts ? w.pts / w.darts * 3 : null; w.kw = isoWeek(w.start); });
-  return weeks;
+const POINTS = 12;
+const CH_UNIT = { week: ['d', 1], month: ['w', 1], year: ['m', 1] };
+// Gesamt: feinste Einteilung, mit der alles seit Beginn in höchstens 12 Punkte passt
+const CH_ALL = [['d', 1], ['d', 2], ['d', 3], ['w', 1], ['w', 2], ['m', 1], ['m', 2], ['m', 3], ['m', 4], ['m', 6], ['m', 12], ['m', 24], ['m', 60], ['m', 120]];
+// Ende (exklusiv) des laufenden Abschnitts
+function chEnd([u, n]) {
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  if (u === 'd') d.setDate(d.getDate() + 1);
+  else if (u === 'w') d.setDate(d.getDate() - (d.getDay() + 6) % 7 + 7);
+  else { const m = d.getFullYear() * 12 + d.getMonth(); return new Date(0, (Math.floor(m / n) + 1) * n - 1900 * 12, 1); }
+  return d;
 }
-function weekChart(p) {
-  const W = weeklyAverages(p), vals = W.filter(w => w.avg !== null).map(w => w.avg);
-  if (!vals.length) return `<div class="chart card"><div class="ch-t">3-Dart-Ø pro Woche</div><div class="empty" style="padding:14px 0 6px">Noch keine X01-Spiele in den letzten ${WEEKS} Wochen.</div></div>`;
-  const VW = 340, VH = 170, L = 30, Rt = 14, T = 16, B = 24, iw = VW - L - Rt, ih = VH - T - B;
-  // runde Achsenschritte (5/10/20/25/50), immer 4 Intervalle
-  const mn = Math.min(...vals) - 2, mx = Math.max(...vals) + 2;
-  const step = [5, 10, 20, 25, 50].find(st => Math.ceil(mx / st) * st - Math.floor(mn / st) * st <= 4 * st) || 50;
-  const lo = Math.max(0, Math.floor(mn / step) * step), hi = lo + 4 * step;
-  const x = i => L + iw * i / (WEEKS - 1), y = v => T + ih * (1 - (v - lo) / (hi - lo));
-  let g = '';
-  for (let k = 0; k <= 4; k++) { const v = lo + step * k; g += `<line x1="${L}" x2="${VW - Rt}" y1="${y(v)}" y2="${y(v)}" class="ch-grid"/><text x="${L - 6}" y="${y(v)}" class="ch-y">${Math.round(v)}</text>`; }
-  W.forEach((w, i) => { if (i % 2 === (WEEKS - 1) % 2) g += `<text x="${x(i)}" y="${VH - 6}" class="ch-x">${w.kw}</text>`; });
-  // Linie: Wochen ohne Spiele unterbrechen die Kurve nicht, sondern werden übersprungen (gestrichelt verbunden)
-  const pts = W.map((w, i) => w.avg === null ? null : [x(i), y(w.avg)]);
-  const real = pts.filter(Boolean);
-  let solid = '', dashed = '';
-  for (let i = 1; i < real.length; i++) {
-    const a = real[i - 1], b = real[i], ia = pts.indexOf(a), ib = pts.indexOf(b);
-    const seg = `M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${b[0].toFixed(1)} ${b[1].toFixed(1)}`;
-    if (ib - ia === 1) solid += seg; else dashed += seg;
+function chBack(end, [u, n]) {
+  const d = new Date(end);
+  if (u === 'm') d.setMonth(d.getMonth() - n); else d.setDate(d.getDate() - n * (u === 'w' ? 7 : 1));
+  return d;
+}
+// Abschnitte rückwärts ab heute: genau 12 oder (first gesetzt) bis zum ersten Spiel, dann null bei mehr als 12
+function chBuckets(unit, first) {
+  const res = [];
+  let end = chEnd(unit);
+  while (first === undefined ? res.length < POINTS : end > first) {
+    if (res.length === POINTS) return null;
+    const start = chBack(end, unit);
+    res.unshift({ start, end, pts: 0, darts: 0, legs: 0, avg: null });
+    end = start;
   }
+  return res;
+}
+function chData(p, per) {
+  const log = (p.log || []).filter(e => isX01(e.mode));
+  let unit = CH_UNIT[per], B = null, first;
+  if (unit) B = chBuckets(unit);
+  else {
+    first = log.reduce((m, e) => Math.min(m, e.t), Date.now());
+    unit = CH_ALL.find(u => (B = chBuckets(u, first))) || CH_ALL[CH_ALL.length - 1];
+    if (!B || unit === CH_ALL[0]) B = chBuckets(unit);   // ganz neuer Spieler: auch 12 Tage
+  }
+  log.forEach(e => {
+    const b = B.find(x => e.t >= x.start && e.t < x.end);
+    if (b) { b.pts += e.pts; b.darts += e.darts; b.legs += e.legsPlayed || 1; }
+  });
+  B.forEach(b => { if (b.darts) b.avg = b.pts / b.darts * 3; });
+  return { unit, B, first };
+}
+function chLabel(b, [u, n], per) {
+  const s = b.start;
+  if (u === 'w' && n === 1) return isoWeek(s);
+  if (u !== 'm') return `${s.getDate()}.${s.getMonth() + 1}.`;
+  if (n >= 12) return s.getFullYear();
+  if (per === 'year') return s.toLocaleDateString('de-DE', { month: 'short' }).slice(0, 3);
+  return `${s.getMonth() + 1}/${String(s.getFullYear()).slice(2)}`;
+}
+function chRange(b, [u, n]) {
+  const s = b.start, e = new Date(b.end); e.setDate(e.getDate() - 1);
+  const f = (d, o) => d.toLocaleDateString('de-DE', o), day = { day: 'numeric', month: 'short' }, mon = { month: 'short', year: 'numeric' };
+  if (u === 'd' && n === 1) return `<b>${f(s, { weekday: 'short', ...day })}</b>`;
+  if (u === 'm' && n === 12) return `<b>${s.getFullYear()}</b>`;
+  if (u === 'm') return n === 1 ? `<b>${f(s, { month: 'long', year: 'numeric' })}</b>` : `<b>${f(s, mon)} – ${f(e, mon)}</b>`;
+  return u === 'w' && n === 1 ? `<b>KW ${isoWeek(s)}</b> (${f(s, day)} – ${f(e, day)})` : `<b>${f(s, day)} – ${f(e, day)}</b>`;
+}
+function avgChart(p, per) {
+  const { unit, B: W, first } = chData(p, per), N = W.length;
+  const VW = 340, VH = 170, L = 30, Rt = 14, T = 16, Bt = 24, iw = VW - L - Rt, ih = VH - T - Bt;
+  // Gleiche Ø-Skala in allen vier Ansichten, damit die Kurven vergleichbar sind; runde Schritte, immer 4 Intervalle
+  const all = ['week', 'month', 'year', 'all'].flatMap(k => chData(p, k).B.map(b => b.avg)).filter(v => v !== null);
+  const mn = all.length ? Math.max(0, Math.min(...all) - 2) : 0, mx = all.length ? Math.max(...all) + 2 : 80;
+  const step = [5, 10, 20, 25, 50].find(st => Math.ceil(mx / st) - Math.floor(mn / st) <= 4) || 50;
+  const lo = Math.floor(mn / step) * step, hi = lo + 4 * step;
+  const dx = iw / (N - 1), x = i => L + dx * i, y = v => T + ih * (1 - (v - lo) / (hi - lo));
+  let g = '';
+  for (let k = 0; k <= 4; k++) { const v = lo + step * k; g += `<line x1="${L}" x2="${VW - Rt}" y1="${y(v)}" y2="${y(v)}" class="ch-grid"/><text x="${L - 6}" y="${y(v)}" class="ch-y">${v}</text>`; }
+  W.forEach((w, i) => { if ((N - 1 - i) % 2 === 0) g += `<text x="${x(i)}" y="${VH - 6}" class="ch-x">${chLabel(w, unit, per)}</text>`; });
+  const one = { d: 'Tag', w: 'Woche', m: 'Monat' }, many = { d: 'Tage', w: 'Wochen', m: 'Monate' }, [u, n] = unit;
+  const title = 'pro ' + (n === 1 ? one[u] : u === 'm' && n === 12 ? 'Jahr' : u === 'm' && n > 12 ? n / 12 + ' Jahre' : n + ' ' + many[u]);
+  const span = per === 'all' ? (all.length ? 'seit ' + new Date(first).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' }) : 'seit Beginn') : `letzte ${POINTS} ${many[u]}`;
+  const box = (inner, info) => `<div class="chart card"><div class="ch-t">3-Dart-Ø ${title} <span>${span}</span></div>
+    <svg viewBox="0 0 ${VW} ${VH}" class="ch" role="img" aria-label="3-Dart-Durchschnitt ${title}">${g}${inner}</svg><div class="ch-info">${info}</div></div>`;
   const lastI = W.map(w => w.avg !== null).lastIndexOf(true);
-  let sel = view.wk; if (sel === undefined || W[sel].avg === null) sel = lastI;
-  let dots = '', hits = '';
+  if (lastI < 0) return box('', 'Keine X01-Spiele in diesem Zeitraum.<br>&nbsp;');
+  // Abschnitte ohne Spiele unterbrechen die Kurve nicht, sondern werden gestrichelt überbrückt
+  let solid = '', dashed = '', prev = -1, dots = '', hits = '';
+  let sel = view.wk; if (sel === undefined || !W[sel] || W[sel].avg === null) sel = lastI;
   W.forEach((w, i) => {
     if (w.avg === null) return;
+    if (prev >= 0) {
+      const seg = `M${x(prev).toFixed(1)} ${y(W[prev].avg).toFixed(1)}L${x(i).toFixed(1)} ${y(w.avg).toFixed(1)}`;
+      if (i - prev === 1) solid += seg; else dashed += seg;
+    }
+    prev = i;
     dots += `<circle cx="${x(i)}" cy="${y(w.avg)}" r="${i === sel ? 6 : 4.5}" class="ch-dot${i === sel ? ' sel' : ''}"/>`;
-    hits += `<rect x="${x(i) - iw / (WEEKS - 1) / 2}" y="${T - 10}" width="${iw / (WEEKS - 1)}" height="${ih + 20}" fill="transparent" data-a="wk" data-i="${i}"/>`;
+    hits += `<rect x="${x(i) - dx / 2}" y="${T - 10}" width="${dx}" height="${ih + 20}" fill="transparent" data-a="wk" data-i="${i}"/>`;
   });
   const sw = W[sel], lab = `<text x="${Math.min(x(sel), VW - Rt - 4)}" y="${y(sw.avg) - 12}" class="ch-lab">${sw.avg.toFixed(1)}</text>`;
-  const end = new Date(sw.start); end.setDate(end.getDate() + 6);
-  const fmtD = d => d.toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
-  return `<div class="chart card"><div class="ch-t">3-Dart-Ø pro Woche <span>letzte ${WEEKS} Wochen</span></div>
-    <svg viewBox="0 0 ${VW} ${VH}" class="ch" role="img" aria-label="Wöchentlicher 3-Dart-Durchschnitt">${g}
-      <path d="${dashed}" class="ch-line dash"/><path d="${solid}" class="ch-line"/>${dots}${lab}${hits}</svg>
-    <div class="ch-info"><b>KW ${sw.kw}</b> (${fmtD(sw.start)} – ${fmtD(end)}): Ø <b>${sw.avg.toFixed(1)}</b> · ${plural(sw.legs, 'Leg', 'Legs')} · ${sw.darts} Darts</div></div>`;
+  return box(`<path d="${dashed}" class="ch-line dash"/><path d="${solid}" class="ch-line"/>${dots}${lab}${hits}`,
+    `${chRange(sw, unit)}<br>Ø <b>${sw.avg.toFixed(1)}</b> · ${plural(sw.legs, 'Leg', 'Legs')} · ${sw.darts} Darts`);
 }
 
 function vRules() {
@@ -993,7 +1041,7 @@ const ACT = {
   back, go: d => go(d.v, { id: d.id }),
   mbtn: d => pressModal(+d.i),
   share: shareDialog, importF: importStart,
-  per: d => { view.per = d.v; render(); },
+  per: d => { view.per = d.v; view.wk = undefined; render(); },
   wk: d => { view.wk = +d.i; render(); },
   resume: () => { G = DB.current.G; hist = DB.current.hist || []; mod = 1; sumBuf = ''; go('game'); },
   update: updateStart,
