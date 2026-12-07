@@ -18,19 +18,26 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 import org.json.JSONObject;
 
 /**
  * Dartzähler: lädt die Oberfläche aus den lokalen Assets.
- * Kein Netzwerk: keine INTERNET-Berechtigung und Netzwerk-Loads sind zusätzlich blockiert.
+ * Die Oberfläche selbst hat kein Netzwerk (Loads sind blockiert). Einzige Verbindung ist die
+ * Update-Suche auf GitHub, und nur wenn der Nutzer den Knopf drückt.
  * Daten (Spieler, Statistik, laufendes Spiel) liegen in files/data.json.
  */
 public class MainActivity extends Activity {
     private static final String ASSET_PREFIX = "file:///android_asset/";
+    private static final String REPO = "19simal89-glitch/Dartzaeler";
+    private static final String RELEASE_API = "https://api.github.com/repos/" + REPO + "/releases/latest";
+    private static final String RELEASE_PREFIX = "https://github.com/" + REPO + "/releases/";
     private static final int REQ_IMPORT = 41;
     private static final int MAX_IMPORT = 20 * 1024 * 1024;
+    private static final int MAX_UPDATE = 1024 * 1024;
     private WebView web;
 
     @Override
@@ -152,6 +159,55 @@ public class MainActivity extends Activity {
                     web.evaluateJavascript("window.onImportFile && onImportFile(null)", null);
                 }
             });
+        }
+
+        /** Neuestes GitHub-Release abfragen; Antwort (JSON) oder null bei Fehler geht an onUpdateResult(). */
+        @JavascriptInterface
+        public void checkUpdate() {
+            new Thread(() -> {
+                String text = null;
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(RELEASE_API).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(10000);
+                    c.setUseCaches(false);
+                    c.setRequestProperty("Accept", "application/vnd.github+json");
+                    c.setRequestProperty("User-Agent", "Dartzaehler");
+                    if (c.getResponseCode() == 200) {
+                        try (InputStream in = c.getInputStream()) {
+                            ByteArrayOutputStream out = new ByteArrayOutputStream();
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                out.write(buf, 0, n);
+                                if (out.size() > MAX_UPDATE) throw new IllegalStateException("zu groß");
+                            }
+                            text = new String(out.toByteArray(), StandardCharsets.UTF_8);
+                        }
+                    }
+                } catch (Exception e) {
+                    text = null;
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+                String arg = text == null ? "null" : JSONObject.quote(text);
+                runOnUiThread(() -> {
+                    if (!isDestroyed()) web.evaluateJavascript("window.onUpdateResult && onUpdateResult(" + arg + ")", null);
+                });
+            }).start();
+        }
+
+        /** Release-Link im Browser öffnen (nur das eigene GitHub-Projekt). */
+        @JavascriptInterface
+        public boolean openRelease(String url) {
+            if (url == null || !url.startsWith(RELEASE_PREFIX)) return false;
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
         }
 
         @JavascriptInterface

@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Absichtlich KEINE INTERNET-Berechtigung: die App ist komplett offline. -->
+<!-- INTERNET wird nur für den Knopf „Nach Update suchen“ gebraucht (MainActivity.checkUpdate), sonst ist die App offline. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="de.florian.dartzaehler"
-    android:versionCode="5"
-    android:versionName="1.4">
+    android:versionCode="6"
+    android:versionName="1.5">
+
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 

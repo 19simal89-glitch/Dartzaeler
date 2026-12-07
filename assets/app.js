@@ -1,5 +1,5 @@
 'use strict';
-/* Dartzähler – komplett offline. Spielmodi: 301/501/701, Round the Clock, Cricket. */
+/* Dartzähler – offline (Internet nur für die Update-Suche). Spielmodi: 301/501/701, Round the Clock, Cricket. */
 
 // ================= Speicher =================
 const Store = {
@@ -445,7 +445,7 @@ function topBar(title, extra = '') {
 // Versionsnummer kommt aus dem AndroidManifest (versionName), damit sie nur dort gepflegt wird
 function appVersion() {
   try { if (window.AndroidStore && AndroidStore.version) return AndroidStore.version(); } catch (e) {}
-  return '1.4';
+  return '1.5';
 }
 function vHome() {
   let h = `<div class="screen"><div class="scroll home"><div class="hero">${LOGO}<h1>Dartzähler</h1><p>301 · 501 · 701 · Round the Clock · Cricket</p></div>`;
@@ -457,7 +457,8 @@ function vHome() {
   }
   h += `<div class="menu"><button class="btn gold" data-a="go" data-v="setup">Neues Spiel</button>
     <button class="btn" data-a="go" data-v="players">Spieler &amp; Statistik</button>
-    <button class="btn" data-a="go" data-v="rules">Spielregeln</button></div>
+    <button class="btn" data-a="go" data-v="rules">Spielregeln</button>
+    <button class="btn" data-a="update">Nach Update suchen</button></div>
     <div class="foot">Dartzähler V${esc(appVersion())} by Simon Florian</div></div></div>`;
   return h;
 }
@@ -669,7 +670,7 @@ function boardX01() {
     const pl = G.players[i], p = G.ps[i], st = G.stats[i], cur = i === G.cur && G.phase === 'play';
     return `<div class="pc ${cur ? 'cur' : ''}"><div class="pc-name">${esc(pl.name)}${legsBadge(i)}</div>
       <div class="pc-score">${p.score}</div>
-      <div class="pc-sub">Ø ${fmt1(st.pts, st.darts, 3)}<br>${p.darts} Darts${p.in === false ? '<br><span class="inwait">nicht eingestiegen</span>' : ''}</div>
+      <div class="pc-sub ${G.opts.in && G.opts.in !== 'single' ? 'res' : ''}">Ø ${fmt1(st.pts, st.darts, 3)}<br>${p.darts} Darts${p.in === false ? '<br><span class="inwait">nicht eingestiegen</span>' : ''}</div>
       <div class="pc-last">${lastStr(p.last)}</div></div>`;
   }).join('');
 }
@@ -718,8 +719,8 @@ function turnBar() {
   const p = G.ps[G.cur];
   if (isX01(G.mode) && G.opts.input === 'sum') {
     const co = p.in !== false && p.score <= 180 ? checkout(p.score, 3, G.opts.out) : null;
-    return `<div class="turn"><div class="who"><b>${name}</b><small>${p.in === false ? inHint() + ' – nur zählende Punkte eingeben' : co ? 'Finish: ' + co.map(dartName).join(' · ') : 'Rest ' + p.score}</small></div>
-      <div class="sumdisp ${sumBuf ? '' : 'ph'}">${sumBuf || 'Punkte eingeben'}</div></div>`;
+    return `<div class="turn"><div class="who"><b>${name}</b><small>${p.in === false ? inHint() : co ? 'Finish: ' + co.map(dartName).join(' · ') : 'Rest ' + p.score}</small></div>
+      <div class="sumdisp ${sumBuf ? '' : 'ph'}">${sumBuf || (p.in === false ? 'Nur zählende Punkte eingeben' : 'Punkte eingeben')}</div></div>`;
   }
   const slots = [0, 1, 2].map(k => { const d = G.turn[k]; return `<div class="slot ${d ? 'f' : ''}">${d ? dartName(d) : ''}</div>`; }).join('');
   let info = '';
@@ -912,6 +913,46 @@ function importStart() {
   i.onchange = () => { const f = i.files[0]; if (f) f.text().then(onImportFile); };
   i.click();
 }
+
+// ================= Update-Suche (GitHub-Releases) =================
+const RELEASES = 'https://github.com/19simal89-glitch/Dartzaeler/releases/';
+let updModal = 0;                                    // modalId des „Suche läuft“-Fensters, 0 = keine Suche
+// > 0, wenn a neuer ist als b ("v1.10" > "1.9")
+function cmpVersion(a, b) {
+  const n = s => (String(s).match(/\d+/g) || []).map(Number), x = n(a), y = n(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  return 0;
+}
+function updateStart() {
+  modal('Update', 'Suche nach einer neueren Version …', [{ label: 'Abbrechen', cls: 'ghost' }]);
+  updModal = modalId;
+  if (window.AndroidStore && AndroidStore.checkUpdate) AndroidStore.checkUpdate();
+  else onUpdateResult(null);
+}
+function openRelease(url) {
+  if (!AndroidStore.openRelease(url)) toast('Browser konnte nicht geöffnet werden');
+}
+window.onUpdateResult = function (text) {
+  // Fenster inzwischen geschlossen oder durch ein anderes ersetzt: Ergebnis verwerfen
+  if (!updModal || updModal !== modalId || $('#modal').hidden) return;
+  updModal = 0;
+  let r = null;
+  try { r = JSON.parse(text); } catch (e) { /* unten */ }
+  if (!r || !/\d/.test(r.tag_name || '')) {
+    return modal('Update', 'Die Suche hat nicht geklappt. Bitte die Internetverbindung prüfen und später noch einmal versuchen.',
+      [{ label: 'Schließen', cls: 'ghost' }, { label: 'Nochmal', cls: 'pri', fn: updateStart }]);
+  }
+  const cur = appVersion(), neu = r.tag_name.replace(/^v/i, '');
+  if (cmpVersion(neu, cur) <= 0) {
+    return modal('Kein Update nötig', `Du hast bereits die neueste Version (V${esc(cur)}).`, [{ label: 'OK', cls: 'pri' }]);
+  }
+  const apk = (r.assets || []).find(a => /\.apk$/i.test(a.name || ''));
+  const url = apk ? apk.browser_download_url : RELEASES + 'latest';
+  modal(`Version ${esc(neu)} ist verfügbar`, `<p class="muted" style="margin:0 0 8px">Installiert ist V${esc(cur)}. Der Download öffnet sich im Browser, danach die Datei antippen und installieren. Alle Daten bleiben erhalten.</p>
+    ${r.body ? `<div class="notes">${esc(r.body.trim())}</div>` : ''}`,
+    [{ label: apk ? 'Herunterladen' : 'Auf GitHub ansehen', cls: 'pri', fn: () => openRelease(url) }, { label: 'Später', cls: 'ghost' }], true);
+};
+
 let imported = [];
 window.onImportFile = function (text) {
   if (text === null) return;                         // Auswahl abgebrochen
@@ -955,6 +996,7 @@ const ACT = {
   per: d => { view.per = d.v; render(); },
   wk: d => { view.wk = +d.i; render(); },
   resume: () => { G = DB.current.G; hist = DB.current.hist || []; mod = 1; sumBuf = ''; go('game'); },
+  update: updateStart,
   discard: () => confirmBox('Spiel verwerfen?', 'Das laufende Spiel wird gelöscht. Bereits beendete Legs bleiben in der Statistik.', 'Verwerfen', () => { DB.current = null; persist(); render(); }, true),
   set: d => { DB.settings[d.k] = d.v; persist(); render(); },
   tog: d => { DB.settings[d.k] = !DB.settings[d.k]; persist(); render(); },
