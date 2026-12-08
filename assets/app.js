@@ -53,7 +53,8 @@ function persist() { Store.save(DB); }
 
 function newStats() {
   return { games: 0, wins: 0, legs: 0, legsPlayed: 0, xLegs: 0, xPts: 0, xDarts: 0, hi: 0, co: 0, n180: 0, best: {},
-    crMarks: 0, crRounds: 0, crGames: 0, crLegs: 0, rtcBest: 0, rtcGames: 0, rtcLegs: 0, dA: 0, dH: 0 };
+    crMarks: 0, crRounds: 0, crGames: 0, crLegs: 0, rtcBest: 0, rtcGames: 0, rtcLegs: 0, dA: 0, dH: 0,
+    f9p: 0, f9d: 0, n60: 0, n100: 0, n140: 0, tD: 0 };   // seit 1.7: First 9 (Punkte/Darts), Aufnahmen 60–99/100–139/140–179, dabei erfasste Darts
 }
 
 // ================= Hilfen =================
@@ -191,7 +192,7 @@ function newGame(players, s) {
 }
 function initLeg(g) {
   g.ps = g.players.map(() => {
-    if (isX01(g.mode)) return { score: +g.mode, ts: +g.mode, darts: 0, last: null, in: !g.opts.in || g.opts.in === 'single' };
+    if (isX01(g.mode)) return { score: +g.mode, ts: +g.mode, darts: 0, last: null, vis: 0, in: !g.opts.in || g.opts.in === 'single' };
     if (g.mode === 'cricket') { const marks = {}; CR_NUMS.forEach(n => (marks[n] = 0)); return { marks, pts: 0, darts: 0, last: null }; }
     return { idx: 0, darts: 0, last: null };
   });
@@ -273,12 +274,28 @@ function rtcDart(m) {
   return p.idx >= T.length ? 'leg' : 'ok';
 }
 
+// Beendete X01-Aufnahme in die Spielstatistik einrechnen (p.darts enthält die Aufnahme bereits)
+function countTurn(p, st, total) {
+  st.pts += total;
+  if (total > st.hi) st.hi = total;
+  if (total > (st.lhi || 0)) st.lhi = total;
+  if (total === 180) st.n180++;
+  if (p.vis === undefined) return;           // Leg wurde noch mit Version < 1.7 begonnen
+  const add = (k, v) => (st[k] = (st[k] || 0) + v), k = p.darts - (p.pd || 0);
+  p.pd = p.darts; p.vis++;
+  add('tD', k);
+  if (p.vis <= 3) { add('f9p', total); add('f9d', k); }
+  if (total >= 140 && total < 180) add('n140', 1);
+  else if (total >= 100 && total < 140) add('n100', 1);
+  else if (total >= 60 && total < 100) add('n60', 1);
+}
+
 function endTurn(bust) {
   const n = G.players.length, p = G.ps[G.cur], st = G.stats[G.cur];
   let total = null;
   if (isX01(G.mode)) {
     total = bust ? 0 : p.ts - p.score;
-    st.pts += total; if (total > st.hi) st.hi = total; if (total > (st.lhi || 0)) st.lhi = total; if (total === 180) st.n180++;
+    countTurn(p, st, total);
     p.ts = p.score;
   }
   if (G.mode === 'cricket') st.rounds++;
@@ -295,7 +312,7 @@ function legWon() {
   let total = null;
   if (isX01(G.mode)) {
     total = p.ts;
-    st.pts += total; if (total > st.hi) st.hi = total; if (total > (st.lhi || 0)) st.lhi = total; if (total === 180) st.n180++;
+    countTurn(p, st, total);
     if (total > st.co) st.co = total;
     st.legDarts.push(p.darts);
   }
@@ -354,6 +371,7 @@ function finishSum(v, k) {
   saveGame(); render();
 }
 
+const TURN_KEYS = ['f9p', 'f9d', 'n60', 'n100', 'n140', 'tD'];
 // Statistik wird nach jedem Leg gespeichert (ein Log-Eintrag je Spieler und Leg)
 function commitLeg() {
   const t = Date.now(), w = G.legWinner, b = G.base, bak = { leg: G.leg, data: {} };
@@ -367,7 +385,7 @@ function commitLeg() {
       win: i === w && G.phase === 'matchEnd',
       // Spielstand aus der Zeit vor der Leg-Statistik (ohne Basis): bisherige Legs mitzählen
       legs: o ? (i === w ? 1 : 0) : G.legsWon[i], legsPlayed: o ? 1 : G.leg,
-      pts: d('pts'), darts: d('darts'), dA: d('dA'), dH: i === w && isX01(G.mode) && G.opts.out !== 'single' ? 1 : 0, n180: d('n180'), marks: d('marks'), rounds: d('rounds'),
+      pts: d('pts'), darts: d('darts'), dA: d('dA'), dH: i === w && isX01(G.mode) && G.opts.out !== 'single' ? 1 : 0, n180: d('n180'), ...Object.fromEntries(TURN_KEYS.map(k => [k, d(k)])), marks: d('marks'), rounds: d('rounds'),
       hi: o ? (st.lhi || 0) : st.hi, co: i === w && isX01(G.mode) ? (G.ps[i].last && G.ps[i].last.total) || 0 : 0,
       legDarts: st.legDarts.slice(o ? o.legDarts.length : 0), rtcDarts: st.rtcDarts.slice(o ? o.rtcDarts.length : 0)
     };
@@ -397,6 +415,7 @@ function addEntry(s, e) {
     s.xPts += e.pts; s.xDarts += e.darts;
     s.dA = (s.dA || 0) + (e.dA || 0); s.dH = (s.dH || 0) + (e.dH || 0);
     s.hi = Math.max(s.hi, e.hi); s.co = Math.max(s.co, e.co); s.n180 += e.n180;
+    TURN_KEYS.forEach(k => (s[k] = (s[k] || 0) + (e[k] || 0)));
     e.legDarts.forEach(d => { if (!s.best[e.mode] || d < s.best[e.mode]) s.best[e.mode] = d; });
   } else if (e.mode === 'cricket') {
     s.crMarks += e.marks; s.crRounds += e.rounds; s.crGames += ng; s.crLegs += lp;
@@ -446,7 +465,7 @@ function topBar(title, extra = '') {
 // Versionsnummer kommt aus dem AndroidManifest (versionName), damit sie nur dort gepflegt wird
 function appVersion() {
   try { if (window.AndroidStore && AndroidStore.version) return AndroidStore.version(); } catch (e) {}
-  return '1.6';
+  return '1.7';
 }
 function vHome() {
   let h = `<div class="screen"><div class="scroll home"><div class="hero">${LOGO}<h1>Dartzähler</h1><p>301 · 501 · 701 · Round the Clock · Cricket</p></div>`;
@@ -533,12 +552,15 @@ function vPlayer() {
   const dq = s.dA ? Math.round(s.dH / s.dA * 100) : null;
   const dqTile = `<div class="st wide"><small>Checkoutquote (Double/Master Out)</small><b>${dq === null ? '–' : dq + ' %'}</b>
     <div class="qbar"><i style="width:${dq || 0}%"></i></div><small>${s.dA ? `${plural(s.dH, "Finish", "Finishes")} bei ${plural(s.dA, 'Dart', 'Darts')} auf ein mögliches Finish` : 'Noch keine Darts auf ein mögliches Finish'}</small></div>`;
+  const cell = (l, v) => `<div><b>${v}</b><small>${l}</small></div>`, tv = v => s.tD ? v : '–';
+  const turnTile = `<div class="st wide"><small>Hohe Aufnahmen</small><div class="hiT">${cell('60–99', tv(s.n60))}${cell('100–139', tv(s.n100))}${cell('140–179', tv(s.n140))}${cell('180', s.n180)}</div>
+    ${s.xDarts > s.tD ? '<small>First-9-Ø und Aufnahmen unter 180 werden erst seit Version 1.7 gezählt.</small>' : ''}</div>`;
   return `<div class="screen">${topBar(esc(p.name))}<div class="scroll">
     <div class="seg seg4">${segP('week', 'Woche')}${segP('month', 'Monat')}${segP('year', 'Jahr')}${segP('all', 'Gesamt')}</div>
     <div class="since">${since}</div>
     <div class="sec">Legs</div><div class="stats">${tile('Gespielte Legs', s.legsPlayed)}${tile('Gewonnene Legs', s.legs)}${quoteTile}</div>
-    <div class="sec">301 / 501 / 701</div>${avgChart(p, per)}<div class="stats">${tile('3-Dart-Ø', fmt1(s.xPts, s.xDarts, 3))}${tile('Höchste Aufnahme', s.hi || '–')}
-      ${tile('Höchstes Finish', s.co || '–')}${tile('180er', s.n180)}${tile('X01-Legs', s.xLegs)}
+    <div class="sec">301 / 501 / 701</div>${avgChart(p, per)}<div class="stats">${tile('3-Dart-Ø', fmt1(s.xPts, s.xDarts, 3))}${tile('First-9-Ø', fmt1(s.f9p, s.f9d, 3))}
+      ${tile('Höchste Aufnahme', s.hi || '–')}${tile('Höchstes Finish', s.co || '–')}${turnTile}${tile('X01-Legs', s.xLegs)}
       ${tile('Bestes 301-Leg', s.best['301'] ? s.best['301'] + ' Darts' : '–')}${tile('Bestes 501-Leg', s.best['501'] ? s.best['501'] + ' Darts' : '–')}
       ${tile('Bestes 701-Leg', s.best['701'] ? s.best['701'] + ' Darts' : '–')}${dqTile}</div>
     <div class="sec">Cricket &amp; Round the Clock</div><div class="stats">${tile('Cricket MPR', fmt1(s.crMarks, s.crRounds))}${tile('Cricket-Legs', s.crLegs)}
@@ -678,7 +700,7 @@ function vRules() {
   <p><b>Cut Throat:</b> Punkte werden den Gegnern gutgeschrieben, die die Zahl noch offen haben. Es gewinnt, wer alles geschlossen hat und gleich viele oder weniger Punkte als jeder Gegner hat.</p>
   <h3>Legs &amp; Statistik</h3>
   <p>„First to N“: Wer zuerst N Legs gewinnt, gewinnt das Spiel. Der Anwurf wechselt mit jedem Leg.</p>
-  <p><b>3-Dart-Ø</b> = erzielte Punkte ÷ geworfene Darts × 3. <b>MPR</b> = Marks pro Runde (Cricket). Statistiken werden gespeichert, sobald ein Spiel beendet ist.</p>
+  <p><b>3-Dart-Ø</b> = erzielte Punkte ÷ geworfene Darts × 3. <b>First-9-Ø</b> = derselbe Schnitt, aber nur für die ersten drei Aufnahmen (9 Darts) jedes Legs. <b>MPR</b> = Marks pro Runde (Cricket). Statistiken werden gespeichert, sobald ein Spiel beendet ist.</p>
   <p class="muted">Bedienung: Erst Double/Triple antippen, dann die Zahl. Daneben = 0 Punkte. Mit ↶ wird der letzte Dart zurückgenommen.</p>
   </div></div>`;
 }
@@ -889,7 +911,7 @@ function cleanEntry(e) {
   const o = { t: e.t, mode: e.mode, win: !!e.win };
   if (typeof e.gid === 'string') o.gid = e.gid.slice(0, 40);
   if (e.leg !== undefined) o.leg = num(e.leg);
-  ['legs', 'legsPlayed', 'pts', 'darts', 'hi', 'co', 'n180', 'marks', 'rounds', 'dA', 'dH'].forEach(k => (o[k] = num(e[k])));
+  ['legs', 'legsPlayed', 'pts', 'darts', 'hi', 'co', 'n180', 'marks', 'rounds', 'dA', 'dH', ...TURN_KEYS].forEach(k => (o[k] = num(e[k])));
   o.legDarts = numArr(e.legDarts); o.rtcDarts = numArr(e.rtcDarts);
   return o;
 }

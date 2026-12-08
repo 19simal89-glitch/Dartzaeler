@@ -263,3 +263,7 @@ table.sum{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:14.5px
 
 /* Update-Hinweis */
 .notes{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.45;max-height:38vh;overflow-y:auto}
+
+/* Hohe Aufnahmen */
+.hiT{display:grid;grid-template-columns:repeat(4,1fr);margin-top:6px;text-align:center}
+.hiT + small{margin-top:8px}
