@@ -113,6 +113,8 @@ function modeLabel(g) {
 }
 function rtcTargets(o) { const t = []; for (let i = 1; i <= 20; i++) t.push(i); if (o.rtcBull) t.push(25); return t; }
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+// Wert nur für das laufende Leg: Spielstatistik minus Stand zu Leg-Beginn (G.base); ohne Basis (alte Spielstände) = ganzes Spiel
+const legVal = (i, k) => (G.stats[i][k] || 0) - (G.base && G.base[i] ? G.base[i][k] || 0 : 0);
 const fmt1 = (a, b, f = 1) => b ? (a / b * f).toFixed(f === 3 ? 1 : 2) : '–';
 
 // ================= Checkout-Vorschläge =================
@@ -465,7 +467,7 @@ function topBar(title, extra = '') {
 // Versionsnummer kommt aus dem AndroidManifest (versionName), damit sie nur dort gepflegt wird
 function appVersion() {
   try { if (window.AndroidStore && AndroidStore.version) return AndroidStore.version(); } catch (e) {}
-  return '1.7';
+  return '1.8';
 }
 function vHome() {
   let h = `<div class="screen"><div class="scroll home"><div class="hero">${LOGO}<h1>Dartzähler</h1><p>301 · 501 · 701 · Round the Clock · Cricket</p></div>`;
@@ -740,7 +742,7 @@ function boardX01() {
     const pl = G.players[i], p = G.ps[i], st = G.stats[i], cur = i === G.cur && G.phase === 'play';
     return `<div class="pc ${cur ? 'cur' : ''}"><div class="pc-name">${esc(pl.name)}${legsBadge(i)}</div>
       <div class="pc-score">${p.score}</div>
-      <div class="pc-sub ${G.opts.in && G.opts.in !== 'single' ? 'res' : ''}">Ø ${fmt1(st.pts, st.darts, 3)}<br>${p.darts} Darts${p.in === false ? '<br><span class="inwait">nicht eingestiegen</span>' : ''}</div>
+      <div class="pc-sub ${G.opts.in && G.opts.in !== 'single' ? 'res' : ''}">Ø ${fmt1(legVal(i, 'pts'), legVal(i, 'darts'), 3)}<br>${p.darts} Darts${p.in === false ? '<br><span class="inwait">nicht eingestiegen</span>' : ''}</div>
       <div class="pc-last">${lastStr(p.last)}</div></div>`;
   }).join('');
 }
@@ -763,7 +765,7 @@ function boardCr() {
     h += '</tr>';
   });
   const st = G.stats;
-  h += `<tr><td class="num" style="font-size:13px">MPR</td>${vis.map(i => `<td class="${i === cur ? 'cur' : ''} muted">${fmt1(st[i].marks, st[i].rounds)}</td>`).join('')}</tr>`;
+  h += `<tr><td class="num" style="font-size:13px">MPR</td>${vis.map(i => `<td class="${i === cur ? 'cur' : ''} muted">${fmt1(legVal(i, 'marks'), legVal(i, 'rounds'))}</td>`).join('')}</tr>`;
   return h + '</tbody></table></div>';
 }
 function boardRtc() {
@@ -843,12 +845,17 @@ function keypad() {
 function endOverlay() {
   const w = G.legWinner, match = G.phase === 'matchEnd';
   const x = isX01(G.mode), cr = G.mode === 'cricket';
-  let head = '<tr><th>Spieler</th><th>Legs</th>' + (x ? '<th>Ø</th><th>Höchste</th><th>Finish</th>' : cr ? '<th>Punkte</th><th>MPR</th>' : '<th>Darts</th>') + '</tr>';
+  // Bei mehreren Legs: oben der Wert dieses Legs, darunter klein der Wert des ganzen Spiels
+  const both = G.opts.legs > 1 && !!G.base;
+  const th = l => both ? `<th>${l}<small>Leg / Spiel</small></th>` : `<th>${l}</th>`;
+  const two = (leg, all) => both ? `<td>${leg}<small>${all}</small></td>` : `<td>${all}</td>`;
+  const avg = (i, a, b, f) => two(fmt1(legVal(i, a), legVal(i, b), f), fmt1(G.stats[i][a], G.stats[i][b], f));
+  const head = '<tr><th>Spieler</th><th>Legs</th>' + (x ? th('Ø') + th('Höchste') + '<th>Finish</th>' : cr ? '<th>Punkte</th>' + th('MPR') : '<th>Darts</th>') + '</tr>';
   let rows = G.players.map((pl, i) => {
     const st = G.stats[i];
     let r = `<tr class="${i === w ? 'w' : ''}"><td>${esc(pl.name)}</td><td>${G.legsWon[i]}</td>`;
-    if (x) r += `<td>${fmt1(st.pts, st.darts, 3)}</td><td>${st.hi || '–'}</td><td>${st.co || '–'}</td>`;
-    else if (cr) r += `<td>${G.ps[i].pts}</td><td>${fmt1(st.marks, st.rounds)}</td>`;
+    if (x) r += avg(i, 'pts', 'darts', 3) + two(st.lhi || '–', st.hi || '–') + `<td>${st.co || '–'}</td>`;
+    else if (cr) r += `<td>${G.ps[i].pts}</td>` + avg(i, 'marks', 'rounds', 1);
     else r += `<td>${G.ps[i].darts}</td>`;
     return r + '</tr>';
   }).join('');

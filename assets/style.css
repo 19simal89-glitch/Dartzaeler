@@ -175,6 +175,11 @@ table.sum{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:14.5px
 .sum td{padding:8px 4px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
 .sum th:first-child,.sum td:first-child{text-align:left}
 .sum tr.w td:first-child{color:var(--gold);font-weight:700}
+.sum td:first-child{max-width:6.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sum th{vertical-align:bottom;padding-left:3px;padding-right:3px}
+.sum td{padding-left:3px;padding-right:3px}
+.sum small{display:block;font-size:11.5px;color:var(--mu);font-weight:500;line-height:1.3}
+.sum th small{font-size:10.5px;white-space:nowrap}
 .ovb .btn{margin-top:8px}
 
 /* Flash / Toast / Modal */
